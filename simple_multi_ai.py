@@ -45,13 +45,14 @@ def search_methods(query: str) -> str:
 
 @tool
 def validate_idea(idea: str) -> str:
-    """Validate idea feasibility."""
+    """Validate idea feasibility (MOCK: returns a placeholder score)."""
+    # Placeholder heuristic for the demo; not a real feasibility model.
     score = len(idea.split()) % 10
     return f"Feasibility score: {score}/10"
 
 @tool
 def create_plan(task: str) -> str:
-    """Create implementation plan."""
+    """Create implementation plan (MOCK: returns a fixed template)."""
     return f"Plan: 1. Research 2. Design 3. Develop 4. Test 5. Deploy"
 
 tools = [search_methods, validate_idea, create_plan]
@@ -77,6 +78,21 @@ def tools_node(state: State):
     result = ToolNode(tools).invoke(state)
     return {"messages": result["messages"], "iteration": state.get("iteration", 0) + 1}
 
+def _message_text(msg) -> str:
+    """Safely extract lowercase text from a message whose content may be a
+    string, a list of content parts, or None."""
+    content = getattr(msg, "content", "")
+    if isinstance(content, str):
+        return content.lower()
+    if isinstance(content, list):
+        parts = [
+            p if isinstance(p, str) else p.get("text", "")
+            for p in content
+            if isinstance(p, (str, dict))
+        ]
+        return " ".join(parts).lower()
+    return ""
+
 def router(state: State):
     msg = state["messages"][-1]
     chain = state.get("agent_chain", [])
@@ -87,12 +103,12 @@ def router(state: State):
         return "end"
     
     # Check for tool calls
-    if hasattr(msg, "tool_calls") and msg.tool_calls:
+    if getattr(msg, "tool_calls", None):
         return "tools"
     
     # Sequential workflow: creative → analytical → practical
     if not chain:
-        content = msg.content.lower()
+        content = _message_text(msg)
         if "analyze" in content or "evaluate" in content:
             return "analytical"
         if "implement" in content or "practical" in content:
