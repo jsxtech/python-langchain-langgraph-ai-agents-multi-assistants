@@ -118,16 +118,33 @@ def tech_lead(state: State):
     response = llm_with_tools.invoke([sys] + state["messages"])
     return {"messages": [response], "team": "management", "completed_by": ["tech_lead"], "iteration": state.get("iteration", 0) + 1}
 
+def _message_text(msg) -> str:
+    """Safely extract lowercase text from a message whose content may be a
+    string, a list of content parts, or None."""
+    content = getattr(msg, "content", "")
+    if isinstance(content, str):
+        return content.lower()
+    if isinstance(content, list):
+        parts = [
+            p if isinstance(p, str) else p.get("text", "")
+            for p in content
+            if isinstance(p, (str, dict))
+        ]
+        return " ".join(parts).lower()
+    return ""
+
 def tools_node(state: State):
     result = ToolNode(tools).invoke(state)
+    # The AI message that requested the tools is the last message in the
+    # incoming state (ToolNode appends its ToolMessages to result["messages"]).
     last_msg = state["messages"][-1]
     
-    # Check for handoff requests
+    # Check for handoff requests, guarding against malformed tool calls.
     handoff_to = ""
-    if hasattr(last_msg, "tool_calls"):
-        for tc in last_msg.tool_calls:
-            if tc["name"] == "handoff_task":
-                handoff_to = tc["args"].get("agent", "")
+    for tc in getattr(last_msg, "tool_calls", None) or []:
+        if tc.get("name") == "handoff_task":
+            args = tc.get("args") or {}
+            handoff_to = args.get("agent", "") or ""
     
     return {"messages": result["messages"], "completed_by": ["tools"], "handoff_to": handoff_to, "iteration": state.get("iteration", 0) + 1}
 
@@ -141,22 +158,28 @@ def supervisor(state: State) -> Literal["backend_dev", "frontend_dev", "devops",
         return "end"
     
     # Check for tool calls
-    if hasattr(msg, "tool_calls") and msg.tool_calls:
+    if getattr(msg, "tool_calls", None):
         return "tools"
     
-    # If an agent has responded with a final answer (no tool calls) and it's not a tool result message,
-    # end the workflow. We check that the last message is an AI message (not a ToolMessage)
-    # to ensure the agent has finished processing any tool results.
+    # If an agent has responded with a final answer (no tool calls) and the last
+    # message is not itself a tool result, the current agent has finished, so end
+    # the workflow. A pending handoff does not reach this branch: it is consumed
+    # by after_tools immediately after the tools node runs, while the last message
+    # is still a tool result (last_is_tool_result is True there).
     completed = state.get("completed_by", [])
-    last_is_tool_result = hasattr(msg, "type") and msg.type == "tool"
-    if completed and any(a != "tools" for a in completed) and not last_is_tool_result:
+    last_is_tool_result = getattr(msg, "type", None) == "tool"
+    if (
+        completed
+        and any(a != "tools" for a in completed)
+        and not last_is_tool_result
+    ):
         return "end"
     
     # Route based on the original user query (first HumanMessage)
     user_query = ""
     for m in state["messages"]:
         if isinstance(m, HumanMessage):
-            user_query = m.content.lower()
+            user_query = _message_text(m)
             break
     
     if not user_query:
