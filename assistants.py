@@ -38,7 +38,14 @@ def get_vectorstore():
 
 @tool
 def execute_code(code: str) -> str:
-    """Execute Python code safely (expressions only)."""
+    """Execute a Python *expression* in a restricted sandbox (no statements).
+
+    Security note: builtins are stripped and only a small allow-list of names is
+    exposed, which blocks import/attribute-based escapes. It does NOT bound CPU or
+    memory, so a pathological expression (e.g. ``(9**9)**9``) can still cause a
+    DoS. For untrusted input use a real sandbox or an expression parser such as
+    ``simpleeval`` / ``ast.literal_eval``.
+    """
     try:
         allowed_names = {"abs": abs, "round": round, "min": min, "max": max,
                         "pow": pow, "len": len, "sum": sum, "sorted": sorted,
@@ -73,9 +80,12 @@ def save_artifact(name: str, content: str) -> str:
 
 @tool
 def run_tests(test_code: str) -> str:
-    """Run test code and return results."""
+    """Mock test runner: reports success if the code contains an assertion.
+
+    This is a stub for the demo and does NOT actually execute the tests.
+    """
     try:
-        # Simple test validation
+        # Simple test validation (mock)
         if "assert" in test_code:
             return "Tests passed"
         return "No assertions found"
@@ -123,25 +133,47 @@ def reviewer(state: State):
 
 def tools_node(state: State):
     result = ToolNode(tools).invoke(state)
+    # The message that triggered tools is the last item in the incoming state;
+    # ToolNode appends its ToolMessages to result["messages"], not state["messages"].
     last_msg = state["messages"][-1]
     
-    # Track artifacts
-    artifacts = state.get("artifacts", {})
-    if hasattr(last_msg, "tool_calls"):
-        for tc in last_msg.tool_calls:
-            if tc["name"] == "save_artifact":
-                artifacts[tc["args"]["name"]] = tc["args"]["content"]
+    # Track artifacts. Copy the dict so we never mutate the checkpointed state
+    # in place, and guard against malformed tool calls missing expected args.
+    artifacts = dict(state.get("artifacts", {}))
+    for tc in getattr(last_msg, "tool_calls", None) or []:
+        if tc.get("name") != "save_artifact":
+            continue
+        args = tc.get("args") or {}
+        name = args.get("name")
+        content = args.get("content")
+        if name is not None and content is not None:
+            artifacts[name] = content
     
     return {"messages": result["messages"], "iteration": state.get("iteration", 0) + 1, "artifacts": artifacts}
+
+def _message_text(msg) -> str:
+    """Safely extract lowercase text from a message whose content may be a
+    string, a list of content parts, or None."""
+    content = getattr(msg, "content", "")
+    if isinstance(content, str):
+        return content.lower()
+    if isinstance(content, list):
+        parts = [
+            p if isinstance(p, str) else p.get("text", "")
+            for p in content
+            if isinstance(p, (str, dict))
+        ]
+        return " ".join(parts).lower()
+    return ""
 
 def router(state: State):
     msg = state["messages"][-1]
     
-    if hasattr(msg, "tool_calls") and msg.tool_calls:
+    if getattr(msg, "tool_calls", None):
         return "tools"
     
     if not state.get("next_agent"):
-        content = msg.content.lower()
+        content = _message_text(msg)
         if "analyze" in content or "data" in content:
             return "analyst"
         elif "test" in content or "bug" in content:
