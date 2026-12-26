@@ -1,6 +1,8 @@
 langchain==0.3.25
 langchain-openai==0.3.12
 langgraph==0.4.1
+# Newer prebuilt releases import internals absent from LangGraph 0.4.1.
+langgraph-prebuilt==0.1.8
 langchain-community==0.3.24
 requests==2.32.3
 faiss-cpu==1.11.0
