@@ -9,6 +9,7 @@ from langgraph.prebuilt import ToolNode
 from dotenv import load_dotenv
 from typing import TypedDict, Annotated, Literal
 import operator
+import re
 
 load_dotenv()
 
@@ -185,14 +186,18 @@ def supervisor(state: State) -> Literal["backend_dev", "frontend_dev", "devops",
     if not user_query:
         return "tech_lead"
     
+    # Match standalone keywords so production, latest and build don't trigger
+    # product, test or UI routing. Keep common inflections explicit.
+    words = set(re.findall(r"\w+", user_query))
+
     # Management team (check first for high-level tasks)
-    if "requirement" in user_query or "product" in user_query or "priority" in user_query or "roadmap" in user_query:
+    if "requirement" in user_query or words & {"product", "products"} or "priority" in user_query or "roadmap" in user_query:
         return "product_manager"
     if "architecture" in user_query or "tech lead" in user_query or "technical decision" in user_query:
         return "tech_lead"
     
     # Quality team
-    if "test" in user_query or "qa" in user_query or "quality" in user_query or "bug" in user_query:
+    if words & {"test", "tests", "testing", "tester", "testers", "tested"} or "qa" in user_query or "quality" in user_query or "bug" in user_query:
         return "qa_engineer"
     if "security" in user_query or "vulnerability" in user_query or "penetration" in user_query or "exploit" in user_query:
         return "security_expert"
@@ -206,7 +211,7 @@ def supervisor(state: State) -> Literal["backend_dev", "frontend_dev", "devops",
     # Development team
     if "api" in user_query or "backend" in user_query or "database" in user_query or "server" in user_query:
         return "backend_dev"
-    if "ui" in user_query or "frontend" in user_query or "interface" in user_query or "react" in user_query or "css" in user_query:
+    if "ui" in words or "frontend" in user_query or "interface" in user_query or "react" in user_query or "css" in user_query:
         return "frontend_dev"
     if "deploy" in user_query or "infrastructure" in user_query or "devops" in user_query or "ci/cd" in user_query or "kubernetes" in user_query:
         return "devops"
